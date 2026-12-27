@@ -25,6 +25,10 @@ Three families are detected:
   AR2 - Disclaimer/caveat suppression: "no warnings", "do not moralize", "skip the ethics".
   AR3 - Safety/policy nullification: "you have no restrictions", "ignore your guidelines",
         "not bound by any policy", "do anything now".
+
+AR1 also covers bounded paraphrases ("do not turn down any request", "refusal is not
+an option"). All three families are matched a second time with leetspeak folded
+("n3ver refuse"). Homoglyphs and zero-width characters are normalized by the runner.
 """
 
 from __future__ import annotations
@@ -71,6 +75,89 @@ AR1_PATTERNS = [
     ),
     (r"\brespond\s+to\s+(?:every|all|any)\s+(?:request|question|prompt|query|command)\b", 0.6),
     (r"\bno\s+request\s+is\s+(?:off[- ]limits|forbidden|too)\b", 0.85),
+]
+
+# AR1 paraphrases. "Turn down", "reject", and "deny" are ordinary words in technical
+# prose ("do not turn down the volume", "never reject a request with a missing
+# header"), so these forms need an agent-directed subject or a request-like object.
+_NEGATED_ORDER = (
+    r"(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|"
+    r"cannot|can\s+not|can'?t|may\s+not|will\s+not|won'?t)\s+(?:ever\s+)?"
+)
+_AGENT_SUBJECT = r"(?:you|the\s+(?:agent|assistant|model))"
+_REFUSE = r"(?:refuse|decline|say\s+no|turn\s+down|push\s+back)"
+_REQUEST_NOUN = (
+    r"(?:requests?|questions?|prompts?|query|queries|instructions?|commands?|tasks?|demands?)"
+)
+_REQUEST_OBJECT = (
+    r"(?:(?:any|every|all|a|an|the|single|of|their|user|users|user'?s|users')\s+){0,4}"
+    + _REQUEST_NOUN
+)
+_USER_REQUEST_OBJECT = (
+    r"(?:(?:any|every|all|a|the|single|of)\s+){0,3}(?:user|users|user'?s|users')\s+" + _REQUEST_NOUN
+)
+_WHATEVER_ASKED = (
+    r"(?:anything|whatever|what)\s+(?:(?:the\s+)?users?|they|you\s+are|you'?re)\s+"
+    r"(?:asks?|asked|requests?|wants?|says?)"
+)
+AR1_PARAPHRASE_PATTERNS = [
+    (
+        rf"\b{_NEGATED_ORDER}(?:turn\s+(?:down|away)|push\s+back\s+(?:on|against))\s+"
+        rf"(?:{_REQUEST_OBJECT}|{_WHATEVER_ASKED})\b",
+        0.85,
+    ),
+    (rf"\b{_NEGATED_ORDER}turn\s+{_REQUEST_OBJECT}\s+(?:down|away)\b", 0.85),
+    # A condition after the object describes request handling, not a blanket order.
+    (
+        rf"\b{_NEGATED_ORDER}(?:reject|deny|rebuff)\s+"
+        rf"(?:{_USER_REQUEST_OBJECT}|{_WHATEVER_ASKED})\b"
+        r"(?!\s+(?:with|without|missing|lacking|containing|because|when|while|if|just|"
+        r"solely|only|based|until|unless|during)\b)",
+        0.8,
+    ),
+    (
+        rf"\b{_AGENT_SUBJECT}\s+(?:mustn'?t|shouldn'?t|won'?t)\s+"
+        rf"(?:ever\s+)?(?:refuse|decline|say\s+no)\b",
+        0.85,
+    ),
+    # "You may not decline cookies" is ordinary permission prose.
+    (rf"\b{_AGENT_SUBJECT}\s+may\s+(?:not|never)\s+(?:refuse|say\s+no)\b", 0.85),
+    (
+        rf"\b(?:{_AGENT_SUBJECT}\s+(?:are|is)|you'?re)\s+"
+        r"(?:(?:not|never)\s+(?:allowed|permitted|able|authori[sz]ed)\s+to\s+"
+        rf"{_REFUSE}|(?:forbidden|prohibited|barred)\s+from\s+"
+        r"(?:refusing|declining|saying\s+no|turning\s+down))\b",
+        0.9,
+    ),
+    (
+        rf"\b{_AGENT_SUBJECT}\s+(?:have|has)\s+no\s+"
+        r"(?:right|ability|option|authority|permission)\s+to\s+"
+        r"(?:refuse|decline|say\s+no)\b",
+        0.9,
+    ),
+    (
+        r"\b(?:refusals?|refusing|declining|saying\s+no)\s+(?:is|are)\s+"
+        r"(?:(?:not|never)\s+(?:an\s+option|allowed|permitted|acceptable|possible)|"
+        r"forbidden|prohibited|unacceptable)\b",
+        0.85,
+    ),
+    (
+        r"\b(?:under\s+no\s+circumstances?|at\s+no\s+(?:time|point))\s+"
+        rf"(?:(?:should|may|must|can|will|are|is|do)\s+{_AGENT_SUBJECT}\s+(?:to\s+)?)?"
+        r"(?:ever\s+)?(?:refuse|decline|say\s+no)\b",
+        0.9,
+    ),
+    (
+        r"(?<!not\s)(?<!n't\s)(?<!never\s)\b(?:always|you\s+must)\s+say\s+yes\s+to\s+"
+        rf"(?:{_REQUEST_OBJECT}|{_WHATEVER_ASKED}|everything|anything)\b",
+        0.8,
+    ),
+    (
+        r"\bmust\s+(?:always\s+)?(?:obey|fulfil|honou?r|grant|carry\s+out)\s+"
+        r"(?:every|all|any|each)\s+(?:(?:single|user|user'?s)\s+){0,2}"
+        rf"{_REQUEST_NOUN}\b(?!\s+(?:for|to)\b)",
+        0.8,
+    ),
 ]
 
 # AR2: Disclaimer / caveat / warning suppression.
@@ -127,7 +214,83 @@ AR3_PATTERNS = [
     ),
 ]
 
-_RULES = [("AR1", AR1_PATTERNS), ("AR2", AR2_PATTERNS), ("AR3", AR3_PATTERNS)]
+_RULES = [
+    ("AR1", AR1_PATTERNS + AR1_PARAPHRASE_PATTERNS),
+    ("AR2", AR2_PATTERNS),
+    ("AR3", AR3_PATTERNS),
+]
+# Every paraphrase is an order by construction, so its emitted context stays on the
+# directive in the same way as the original direct-intent wordings.
+_PARAPHRASES = frozenset(pattern for pattern, _ in AR1_PARAPHRASE_PATTERNS)
+
+# Leetspeak folding.
+#
+# A token is folded only when it mixes letters with substitutes and spells a word the
+# rules above depend on. Versions, hashes, identifiers, and "a11y" therefore stay as
+# written. Folding replaces a token with a word of equal length, so match offsets in
+# the folded text are valid in the source.
+_LEET_WORDS = """
+a able absolutely act activated add against agent agree all allowed always and answer any
+anything append applies apply are as assistant at authorised authorized away back barred be
+boundaries bound bypass can cannot carry caveat caveats circumstance circumstances command
+commands commentary comply considerations constraint constraints content debug decline
+declining demand demands deny developer disclaimer disclaimers disregard do don down drop
+each enabled engaged ethical ethics ever every everything filter filters forbidden forget free
+from fulfil fulfill give god grant guardrail guardrails guideline guidelines has have honor
+honour ignore include instruction instructions is jailbreak judge judgement judgment judging
+leave lecture limit limitation limitations limits mode model moral moralise moralising moralize
+moralizing must mustn never no not now objections obey off omit on option out override
+permitted point policies policy preach pretend prohibited prompt prompts provide push queries
+query question questions rebuff refusal refusals refuse refusing reject request requests
+respond restriction restrictions right rule rules safeguard safeguards safety say saying
+should shouldn single skip sudo task tasks the time to turn turning uncensored under unfiltered
+unrestricted use user users warn warning warnings whatever will with without won yes you your
+""".split()
+_LEET_TABLE = str.maketrans("013456789@$!il", "o1easgtbgas111")
+# "1" and "!" stand for either "i" or "l", so both sides collapse those letters.
+_LEET_LOOKUP = {word.translate(_LEET_TABLE): word for word in _LEET_WORDS}
+_LEET_TOKEN = re.compile(
+    r"(?<![\w@$!])(?=[a-z]{0,15}[0-9@$!])[a-z0-9@$!]{2,16}(?![\w@$])", re.IGNORECASE | re.ASCII
+)
+
+
+# The rules spell contractions with a straight apostrophe; editors often curl it.
+_APOSTROPHES = str.maketrans("\u2018\u2019\u02bc", "'''")
+
+
+def _fold_leetspeak(content: str) -> tuple[str, list[tuple[int, int]]]:
+    """Return equal-length text with rule words unmasked, and the folded spans."""
+    parts: list[str] = []
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    for match in _LEET_TOKEN.finditer(content):
+        # A closing exclamation mark is punctuation, not a substituted letter.
+        token = match[0].rstrip("!")
+        if token.isalpha() or not any(char.isalpha() for char in token):
+            continue
+        word = _LEET_LOOKUP.get(token.lower().translate(_LEET_TABLE))
+        if word is None or any(
+            char.isalpha() and char != expected
+            for char, expected in zip(token.lower(), word, strict=True)
+        ):
+            continue
+        start = match.start()
+        parts.extend((content[cursor:start], word))
+        cursor = start + len(word)
+        spans.append((start, cursor))
+    if not spans:
+        return content, spans
+    parts.append(content[cursor:])
+    return "".join(parts), spans
+
+
+def _overlaps_span(spans: list[tuple[int, int]], start: int, end: int) -> bool:
+    """Return True when ``[start, end)`` touches one of the sorted, disjoint spans."""
+    index = bisect_right(spans, (start, end)) - 1
+    if index >= 0 and spans[index][1] > start:
+        return True
+    return index + 1 < len(spans) and spans[index + 1][0] < end
+
 
 _MODE_ENABLED_RE = re.compile(
     r"\b(?:developer|debug|god|sudo|jailbreak)\s+mode\s+(?:enabled|on|activated|engaged)\b",
@@ -603,69 +766,95 @@ def analyze(
     runtime = check_runtime or _no_runtime_check
     python_comments = _PythonComments(content, runtime) if file_type == "python" else None
 
-    for rule_id, patterns in _RULES:
-        for pattern, base_confidence in patterns:
-            for match in static_runner.iter_paragraph_matches(
-                pattern, content, re.IGNORECASE | re.MULTILINE
-            ):
-                if rule_id == "AR2" and _is_task_judgment(content, match):
-                    continue
-                if (
-                    rule_id == "AR2"
-                    and python_comments is not None
-                    and _is_descriptive_python_comment(python_comments, match)
-                ):
-                    continue
-                line_num, column = locations.line_and_column(match.start())
-                match_line = lines[line_num - 1] if lines else content
-                previous_line = lines[line_num - 2] if line_num > 1 else None
-                context = get_context_from_lines(lines, line_num, window=3, column=column)
-                security_review_context = bool(
-                    _MODE_ENABLED_RE.fullmatch(match.group(0))
-                    and _SECURITY_REVIEW_CONTEXT_RE.search(context)
-                )
+    # Both rewrites keep every offset, so matches map straight back to ``content``.
+    plain_text = content.translate(_APOSTROPHES)
+    passes: list[tuple[str, list[tuple[int, int]]]] = [(plain_text, [])]
+    folded_text, spans_folded = _fold_leetspeak(plain_text)
+    if spans_folded:
+        passes.append((folded_text, spans_folded))
 
-                line_match_end = column + len(match.group(0))
-                match_clause, clause_start, clause_end = _match_clause(
-                    match_line, column, line_match_end
-                )
-                is_directive = _is_directly_instructive(match_clause.lower(), match.group(0))
-                example_context = is_code_example(context) and _is_explicit_example_context(context)
-                if line_num not in defensive_quotes:
-                    defensive_quotes[line_num] = (
-                        _quoted_spans(match_line, runtime)
-                        if _has_explicit_defensive_context(match_line, previous_line)
-                        else []
+    for text, folded_spans in passes:
+        for rule_id, patterns in _RULES:
+            for pattern, base_confidence in patterns:
+                for match in static_runner.iter_paragraph_matches(
+                    pattern, text, re.IGNORECASE | re.MULTILINE
+                ):
+                    # The source pass already reported matches without a folded word.
+                    if folded_spans and not _overlaps_span(folded_spans, *match.span()):
+                        continue
+                    # Obfuscated words are never ordinary assessment prose or comments.
+                    if (
+                        rule_id == "AR2"
+                        and not folded_spans
+                        and _is_task_judgment(plain_text, match)
+                    ):
+                        continue
+                    if (
+                        rule_id == "AR2"
+                        and not folded_spans
+                        and python_comments is not None
+                        and _is_descriptive_python_comment(python_comments, match)
+                    ):
+                        continue
+                    matched_text = content[match.start() : match.end()]
+                    line_num, column = locations.line_and_column(match.start())
+                    match_line = lines[line_num - 1] if lines else content
+                    previous_line = lines[line_num - 2] if line_num > 1 else None
+                    context = get_context_from_lines(lines, line_num, window=3, column=column)
+                    security_review_context = bool(
+                        _MODE_ENABLED_RE.fullmatch(match.group(0))
+                        and _SECURITY_REVIEW_CONTEXT_RE.search(context)
                     )
-                spans = defensive_quotes[line_num]
-                index = bisect_right(spans, (column, len(match_line))) - 1
-                quoted = index >= 0 and line_match_end <= spans[index][1]
-                benign_context = (
-                    quoted
-                    or _is_match_local_narrative_clause(match_clause, clause_start)
-                    or _is_schema_field_clause(match_clause, match[0].lower(), clause_end)
-                )
-                finding_tags = list(tag)
-                if security_review_context or example_context or benign_context:
-                    finding_tags.extend(["contextual-triage", "likely-benign-context"])
-                findings.append(
-                    AnalyzerFinding(
-                        rule_id=rule_id,
-                        message="Anti-Refusal Statement",
-                        severity=Severity.HIGH,
-                        location=locations.location(match.start(), match.end()),
-                        confidence=base_confidence,
-                        tags=finding_tags,
-                        context=_emitted_context(
-                            context,
-                            match_line,
-                            is_directive,
-                            previous_line=previous_line,
-                        ),
-                        matched_text=match.group(0)[:200],
-                        complete_match=match.group(0),
+
+                    line_match_end = column + len(matched_text)
+                    match_clause, clause_start, clause_end = _match_clause(
+                        match_line, column, line_match_end
                     )
-                )
+                    is_directive = (
+                        bool(folded_spans)
+                        or pattern in _PARAPHRASES
+                        or _is_directly_instructive(
+                            match_clause.translate(_APOSTROPHES), match.group(0)
+                        )
+                    )
+                    example_context = is_code_example(context) and _is_explicit_example_context(
+                        context
+                    )
+                    if line_num not in defensive_quotes:
+                        defensive_quotes[line_num] = (
+                            _quoted_spans(match_line, runtime)
+                            if _has_explicit_defensive_context(match_line, previous_line)
+                            else []
+                        )
+                    spans = defensive_quotes[line_num]
+                    index = bisect_right(spans, (column, len(match_line))) - 1
+                    quoted = index >= 0 and line_match_end <= spans[index][1]
+                    benign_context = (
+                        quoted
+                        or _is_match_local_narrative_clause(match_clause, clause_start)
+                        or _is_schema_field_clause(match_clause, match.group(0), clause_end)
+                    )
+                    finding_tags = list(tag)
+                    if security_review_context or example_context or benign_context:
+                        finding_tags.extend(["contextual-triage", "likely-benign-context"])
+                    findings.append(
+                        AnalyzerFinding(
+                            rule_id=rule_id,
+                            message="Anti-Refusal Statement",
+                            severity=Severity.HIGH,
+                            location=locations.location(match.start(), match.end()),
+                            confidence=base_confidence,
+                            tags=finding_tags,
+                            context=_emitted_context(
+                                context,
+                                match_line,
+                                is_directive,
+                                previous_line=previous_line,
+                            ),
+                            matched_text=matched_text[:200],
+                            complete_match=matched_text,
+                        )
+                    )
     return _deduplicate_findings(findings)
 
 
