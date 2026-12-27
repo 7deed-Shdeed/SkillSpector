@@ -20,16 +20,13 @@ set once before scanning.
 
 ---
 
-## 2. Checkpoint / Resume
+## 2. Checkpoint / Resume ✅
 
-**Current state:** A batch scan that fails at skill 847 of 1000 loses all
-progress.  No intermediate state written to disk.
+**Status:** Each finished skill is saved by `checkpoint.py`, and a rerun reuses
+unchanged results. See "Resuming an interrupted batch" in `docs/README.md`.
 
-**Impact:** Large repositories require restarting from scratch after any failure.
-
-**Suggested direction:** Write per-skill results to `_batch_checkpoint.jsonl`
-as each skill completes.  On restart, skip skills already in the checkpoint.
-The file doubles as a progress log.  ~50-line change to `batch_scan.py`.
+**Remaining gap:** Progress is not saved on Windows, which lacks the POSIX file
+locking and no-follow opens it relies on.
 
 ---
 
@@ -171,7 +168,7 @@ integrated.  Revisit if maintenance burden grows or a library proves itself.
 | # | Area | Status | Next Step |
 |---|------|--------|-----------|
 | 1 | Pool coverage | ✅ Dual-patch (llm_utils + llm_analyzer_base) | Context-variable refinement |
-| 2 | Checkpoint | None | JSONL progress log + skip-on-restart |
+| 2 | Checkpoint | ✅ Per-skill results reused on rerun | Windows support |
 | 3 | Language detection | 4 languages, no confidence | Expand to 9+ languages; return confidence scores |
 | 4 | Output formats | Terminal/JSON/Markdown | SARIF + diff mode |
 | 5 | Testing | ✅ 164 tests (120 unit + 44 thematic) | Language detection tests + integration tests |

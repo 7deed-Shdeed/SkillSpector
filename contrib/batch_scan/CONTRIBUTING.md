@@ -30,6 +30,7 @@ contrib/batch_scan/
 ├── api_pool.py            # ApiKeyPool — multi-key scheduler + 429 backoff
 ├── detection.py           # Unicode script-ratio language detection
 ├── annotation.py          # Finding language-compatibility labels
+├── checkpoint.py          # Saved per-skill results for resuming a batch
 ├── discovery.py           # Recursive SKILL.md finder
 ├── reports.py             # Terminal / JSON / Markdown formatters
 ├── CONTRIBUTING.md        # this file
@@ -139,7 +140,6 @@ All pitfalls: `docs/archive/PITFALLS.md`.
 ## Where to Contribute
 
 See `docs/archive/FUTURE_WORK.md` for 12 future directions with effort estimates. High-impact items:
-- Checkpoint/resume (prevents data loss on large scans)
 - Language detection expansion (9+ languages)
 - SARIF output format
 - Non-English ground-truth fixtures

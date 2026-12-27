@@ -34,6 +34,12 @@ sits on top of two built-in parallelism layers:
   with ``Semaphore(10)`` (per-analyzer)
 * **Layer 3** — ``ThreadPoolExecutor(max_workers)`` across skills (this module)
 
+Interrupted batches
+-------------------
+Each finished skill is saved by :mod:`~.checkpoint` before the next one starts
+in its worker slot. Running the same scan again reuses saved results for skills
+whose content and settings are unchanged. ``--no-resume`` rescans everything.
+
 API rate-limit protection is provided by the :class:`~.api_pool.ApiKeyPool`
 for **all** LLM calls — graph-internal analyzers, meta-analyzer, and gap-fill
 alike.  The pool is wired in via :func:`~.runner.set_api_pool` (monkey-patches
@@ -59,8 +65,9 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from multiprocessing.connection import wait
 from multiprocessing.managers import BaseManager
@@ -74,6 +81,13 @@ from skillspector.logging_config import set_level
 from skillspector.report_outputs import parse_reports
 
 from .api_pool import create_api_key_pool_from_env
+from .checkpoint import (
+    Checkpoint,
+    CheckpointUnavailableError,
+    is_reusable,
+    settings_fingerprint,
+    skill_fingerprint,
+)
 from .discovery import discover_skills
 from .reports import _format_json as format_json
 from .reports import _format_markdown as format_markdown
@@ -254,6 +268,48 @@ def _scan_skill_bounded(
                 api_pool.release_owner(owner)
 
 
+@contextmanager
+def _cancel_queued_on_interrupt(executor: ThreadPoolExecutor, notify: Callable[[str], None]):
+    """Drop queued skills on Ctrl-C, which would otherwise all be scanned first."""
+    try:
+        yield
+    except KeyboardInterrupt:
+        executor.shutdown(wait=False, cancel_futures=True)
+        notify("\nInterrupted. Waiting for the scans already running to finish.")
+        raise
+
+
+def _scan_or_resume(
+    skill_dir: Path, root: Path, checkpoint: Checkpoint | None, **options
+) -> tuple[tuple[dict[str, object], str | None, str], bool, bool]:
+    """Reuse a saved result for an unchanged skill, or scan it and save the result.
+
+    Runs in the worker thread, so a result is on disk even if the main thread
+    has already been interrupted.
+
+    Returns
+    -------
+    ((entry, error_message_or_None, relative_name), reused, kept)
+        *kept* is ``True`` when a rerun would not need to scan this skill again.
+    """
+    name = str(skill_dir.relative_to(root))
+    before = skill_fingerprint(skill_dir) if checkpoint is not None else None
+    if checkpoint is not None:
+        saved = checkpoint.get(name, before)
+        if saved is not None:
+            return (saved, None, name), True, True
+    result = _scan_skill_bounded(skill_dir, root, **options)
+    kept = (
+        checkpoint is not None
+        and before is not None
+        and is_reusable(result[0], result[1])
+        # A skill edited mid-scan has a result that matches neither version.
+        and skill_fingerprint(skill_dir) == before
+        and checkpoint.save(name, before, result[0])
+    )
+    return result, False, kept
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -267,7 +323,10 @@ def main() -> None:
     from .runner import deepseek_compat
 
     with deepseek_compat():
-        _main_impl()
+        try:
+            _main_impl()
+        except KeyboardInterrupt:
+            sys.exit(130)
 
 
 def _main_impl() -> None:
@@ -354,6 +413,12 @@ def _main_impl() -> None:
         dest="require_llm",
         help="Allow non-English scans without LLM (results will be incomplete).",
     )
+    parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        default=False,
+        help="Discard results saved by an earlier unfinished run and rescan every skill.",
+    )
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be a positive integer")
@@ -426,8 +491,25 @@ def _main_impl() -> None:
         f"  ([cyan]{args.workers} workers[/cyan]{pool_note})\n"
     )
 
+    # -- Saved progress ------------------------------------------------------
+    checkpoint = None
+    try:
+        checkpoint = Checkpoint(
+            root,
+            settings_fingerprint(use_llm=use_llm, lang=args.lang, pooled=api_pool is not None),
+            resume=not args.no_resume,
+        )
+    except (CheckpointUnavailableError, OSError, ValueError) as exc:
+        _print(f"Progress will not be saved: {display(exc)}\n")
+    if checkpoint is not None and len(checkpoint):
+        _print(
+            f"Resuming an earlier run: {len(checkpoint)} saved result(s). "
+            "Changed skills are rescanned; use --no-resume to rescan everything.\n"
+        )
+
     # -- Scan (parallel) -----------------------------------------------------
-    results: list[dict[str, object]] = []
+    results_by_index: dict[int, dict[str, object]] = {}
+    unfinished = 0
     errors = 0
     has_high_risk = False
 
@@ -442,7 +524,13 @@ def _main_impl() -> None:
     total = len(skill_dirs)
 
     pool_snapshot = None
-    with ExitStack() as cleanup, ThreadPoolExecutor(max_workers=args.workers) as executor:
+    with (
+        ExitStack() as cleanup,
+        ThreadPoolExecutor(max_workers=args.workers) as executor,
+        _cancel_queued_on_interrupt(executor, _print),
+    ):
+        if checkpoint is not None:
+            cleanup.callback(checkpoint.close)
         if api_pool is not None:
             pool_manager = _PoolManager(ctx=multiprocessing.get_context("spawn"))
             pool_manager.start(_start_parent_watch)
@@ -450,9 +538,10 @@ def _main_impl() -> None:
             api_pool = pool_manager.create_pool()
         future_map = {
             executor.submit(
-                _scan_skill_bounded,
+                _scan_or_resume,
                 skill_dir,
                 root,
+                checkpoint,
                 use_llm=use_llm,
                 lang=args.lang,
                 require_llm=args.require_llm,
@@ -465,13 +554,16 @@ def _main_impl() -> None:
         for future in as_completed(future_map):
             idx = future_map[future]
             rel_name = str(skill_dirs[idx - 1].relative_to(root)) if idx <= len(skill_dirs) else "?"
+            reused = kept = False
             try:
-                entry, error_msg, rel_name = future.result()
+                (entry, error_msg, rel_name), reused, kept = future.result()
             except Exception as exc:
                 error_msg = str(exc) or type(exc).__name__
                 entry = entry_from_error(skill_dirs[idx - 1], root, error_msg, args.lang)
             lang = entry["skill"]["language"]
-            results.append(entry)
+            results_by_index[idx] = entry
+            unfinished += not kept
+            note = " (saved result)" if reused else ""
 
             # -- Progress (main thread via lock — safe for Rich) ---------
             with _print_lock:
@@ -508,13 +600,15 @@ def _main_impl() -> None:
                     _print(
                         f"  [{idx}/{total}] [cyan]{display(rel_name)}[/cyan] → "
                         f"[{color}]{score}/100 {display(severity)}[/{color}] "
-                        f"({n_issues} issue(s))"
+                        f"({n_issues} issue(s)){note}"
                     )
 
         if api_pool is not None:
             pool_snapshot = api_pool.snapshot()
 
     # -- Sort results by risk score descending -------------------------------
+    # Start from discovery order, so ties do not depend on which scan ended first.
+    results = [results_by_index[idx] for idx in sorted(results_by_index)]
     results.sort(
         key=lambda x: x.get("risk_assessment", {}).get("score", 0),  # type: ignore[no-any-return]
         reverse=True,
@@ -570,6 +664,17 @@ def _main_impl() -> None:
             _print(f"Error: {exc}", markup=False, file=sys.stderr)
             sys.exit(2)
         _print(f"Batch report saved to: {display(destination)}", file=sys.stderr)
+
+    # -- Saved progress ------------------------------------------------------
+    # Every report has been delivered. Keep results only if a rerun has work left.
+    if checkpoint is not None:
+        if unfinished in (0, total):
+            checkpoint.discard()
+        else:
+            _print(
+                f"{unfinished} skill(s) failed, changed or were not fully analyzed. Run the "
+                "same command again to retry them without rescanning the rest."
+            )
 
     # -- Exit codes ----------------------------------------------------------
     if errors:

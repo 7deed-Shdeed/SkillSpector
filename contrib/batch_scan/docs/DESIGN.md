@@ -15,6 +15,7 @@ batch_scan.py :: main()
  ├─ discover skills (recursive SKILL.md finder)
  ├─ detect language (Unicode script-ratio, per skill)
  ├─ create API pool (optional, 10-key scheduler)
+ ├─ open saved progress (checkpoint.py; reuse unchanged finished skills)
  ├─ ThreadPoolExecutor(max_workers=N)
  │   ├─ Thread A: supervise process → skill_1 → graph.invoke() + gap-fill
  │   ├─ Thread B: supervise process → skill_2 → graph.invoke() + gap-fill
@@ -200,6 +201,7 @@ HTTP-level timeouts (Patch 6) prevent most hangs from reaching the 90s ceiling.
 contrib/batch_scan/
 ├── __init__.py          # package imports and public exports
 ├── batch_scan.py        # CLI + supervised scan processes
+├── checkpoint.py        # Saved per-skill results for resuming a batch
 ├── runner.py            # graph wrapper + setup_deepseek_compat()
 ├── discovery.py         # SKILL.md finder
 ├── detection.py         # language detection
