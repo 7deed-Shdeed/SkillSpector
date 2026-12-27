@@ -123,5 +123,10 @@ class TestAnnotateFindings(unittest.TestCase):
         self.assertTrue(is_language_compatible("SDI1", "zh"))
 
 
+
+class TestDeliberateFailure(unittest.TestCase):
+    def test_deliberate_failure(self) -> None:
+        self.fail("deliberate failure to prove CI turns red")
+
 if __name__ == "__main__":
     unittest.main()
