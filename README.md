@@ -363,6 +363,9 @@ python -m contrib.batch_scan.batch_scan ./tests/fixtures/ -f terminal --workers 
 ```
 
 Supports multilingual detection (zh/ja/ko) and terminal/JSON/Markdown output.
+If a batch is interrupted, run the same command again to resume it: finished
+skills are reused unless their content or the scan settings changed. See
+[resuming a batch](contrib/batch_scan/docs/README.md#resuming-an-interrupted-batch).
 
 For LLM scans with higher concurrency, configure multiple API keys following
 [`.env.example`](contrib/batch_scan/.env.example) — the pool improves throughput

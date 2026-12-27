@@ -76,6 +76,46 @@ python -m contrib.batch_scan.batch_scan ./tests/fixtures/ -f terminal --workers 
 
 23 skills designed to exercise every detection rule.
 
+## Resuming an interrupted batch
+
+Each skill's result is saved as soon as its scan finishes. If the batch is
+killed, crashes, loses power or is stopped with Ctrl-C, run the same command
+again. Finished skills are reused and the rest are scanned:
+
+```
+Resuming an earlier run: 846 saved result(s). Changed skills are rescanned; use --no-resume to rescan everything.
+
+  [1/1000] first-skill → 0/100 LOW (0 issue(s)) (saved result)
+```
+
+The final report covers every skill, as if the batch had never stopped. Reused
+entries keep their original `scanned_at`. Ctrl-C waits for the scans already
+running, skips the queued ones and exits 130.
+
+A saved result is reused only if all of these are unchanged:
+
+- every file name, mode, link target and byte in the skill directory
+- `--no-llm` and `--lang`
+- `SKILLSPECTOR_*` variables (except the log level) and, for LLM scans, provider
+  settings such as base URLs. Changing an API key's value does not cause a rescan
+- the SkillSpector code, Python version and installed packages
+
+Results also expire after 7 days, because dependency advisories change.
+`--workers`, `--verbose`, `--require-llm` and the report options do not matter.
+
+Skills that failed, timed out, or hit a provider or time-limit problem are not
+reused. When a batch finishes with some of these, its progress is kept, so
+running the command again retries only them. Otherwise the saved progress is
+deleted once every report has been written. Use `--no-resume` to discard it and
+rescan everything.
+
+Progress is stored in `$XDG_STATE_HOME/skillspector/batch-scan/` (default
+`~/.local/state/skillspector/batch-scan/`), readable only by you. It contains
+the same findings as the report, but no API keys from your settings. To resume in CI,
+keep that directory between jobs. If it cannot be used, or another scan of the same directory
+is running, the batch says so and runs without saving. Windows does not support
+saved progress.
+
 ## Output formats
 
 | Format | Flag | Use case |
@@ -249,6 +289,13 @@ python -m contrib.batch_scan.batch_scan ./tests/fixtures/ --lang ko -f terminal 
 python -m contrib.batch_scan.batch_scan ./tests/fixtures/ --lang en -f terminal --workers 4   # skip gap-fill
 ```
 
+### Resume
+
+```bash
+python -m contrib.batch_scan.batch_scan ./tests/fixtures/ --no-llm                   # rerun after an interruption to resume
+python -m contrib.batch_scan.batch_scan ./tests/fixtures/ --no-llm --no-resume       # discard saved progress
+```
+
 ### Debugging
 
 ```bash
@@ -314,6 +361,7 @@ python -m contrib.batch_scan.batch_scan ./tests/fixtures/ --no-require-llm --no-
 | 0 | All safe (no HIGH/CRITICAL) |
 | 1 | ≥1 skill has HIGH or CRITICAL risk |
 | 2 | Scan errors or incomplete gap-fill occurred; `skills[].error` or `enhancements.gap_fill_error` explains the failure |
+| 130 | Stopped with Ctrl-C; run the same command again to resume |
 
 
 Gap-fill uses the remaining per-skill budget after core analysis, leaving up to
@@ -348,12 +396,11 @@ fi
 
 ## Known Limitations
 
-1. **No checkpoint/resume.**  A failure at skill 847 of 1000 loses all progress.
-2. **Language detection covers 4 scripts.**  Arabic, Hindi, Cyrillic are
+1. **Language detection covers 4 scripts.**  Arabic, Hindi, Cyrillic are
    classified as English and lose gap-fill coverage.
-3. **No SARIF output.**  Upstream supports it; this contrib adds terminal/JSON/Markdown.
-4. **Gap-fill quality not benchmarked for non-English.**  No ground-truth comparison exists.
-5. **Malformed provider responses reduce coverage.** Compatibility-mode discovery
+2. **No SARIF output.**  Upstream supports it; this contrib adds terminal/JSON/Markdown.
+3. **Gap-fill quality not benchmarked for non-English.**  No ground-truth comparison exists.
+4. **Malformed provider responses reduce coverage.** Compatibility-mode discovery
    and meta responses are retried up to four attempts, then recorded as
    `llm_structured_response_invalid` and counted as incomplete. Valid findings
    from completed batches are kept. Gap-fill parsing still drops malformed
