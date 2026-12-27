@@ -70,4 +70,15 @@ r = unittest.TextTestRunner(verbosity=0, resultclass=_NumberedResult).run(
     unittest.TestSuite(all_tests)
 )
 dt = time.perf_counter() - t0
-print(f"Time: {dt:.0f}s | {r.testsRun} run | {len(r.failures)} fail |", "PASS" if r.wasSuccessful() else "FAIL")
+
+# _NumberedResult only prints progress, so show the tracebacks here.
+for label, problems in (("FAIL", r.failures), ("ERROR", r.errors)):
+    for test, trace in problems:
+        print(f"\n{label}: {test.id()}\n{trace}")
+
+ok = r.wasSuccessful()
+print(
+    f"Time: {dt:.0f}s | {r.testsRun} run | {len(r.failures)} fail | {len(r.errors)} error |",
+    "PASS" if ok else "FAIL",
+)
+sys.exit(0 if ok else 1)

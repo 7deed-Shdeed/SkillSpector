@@ -9,6 +9,9 @@
 ## Quick Reference
 
 ```bash
+# Any placeholder works: the tests never call a provider
+export OPENAI_API_KEY=dummy-key-for-tests
+
 # All 164 tests
 python contrib/batch_scan/tests/tests-pro/random_numbered.py    # 120 unit (seed=42)
 python contrib/batch_scan/tests/test_pool_wiring.py              # 4 smoke checks
