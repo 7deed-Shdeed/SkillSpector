@@ -115,7 +115,7 @@ jobs:
         run: uv run python contrib/batch_scan/tests/test_pool_wiring.py
       - name: Run remaining batch scanner tests
         run: >-
-          uv run pytest -q
+          uv run python -m pytest -q
           contrib/batch_scan/tests/test_inspection_reporting.py
           contrib/batch_scan/tests/test_monkeypatch_fragility.py
           contrib/batch_scan/tests/test_monkeypatch_invasiveness.py
