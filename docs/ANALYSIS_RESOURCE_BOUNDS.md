@@ -517,6 +517,8 @@ privilege-escalation code patterns also use the timed matcher. Other code rules 
 harmful-content substance names, and deserialization DS1–DS4) and helper-specific
 searches remain outside it. The anti-refusal schema-field helper uses a linear
 whitespace prefix so its benign-context check cannot backtrack quadratically.
+Windows that contain leetspeak spellings of anti-refusal rule words are matched a second
+time on equal-length folded text; each rule gets the same limit for that second pass.
 
 Three rules combine a head with several lazy gaps: P2 hidden HTML comments, the
 P5 recipe rule and the TM1 SQL-construction rule. Natively they backtrack in cubic
