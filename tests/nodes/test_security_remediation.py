@@ -3909,12 +3909,16 @@ def test_report_does_not_allow_meta_selection_to_remove_deterministic_finding() 
     assert [item.rule_id for item in result["filtered_findings"]] == ["T1"]
 
 
-def _assert_opaque_archive_member(
-    result: dict, path: str, *, parent_disposition: str = "partial"
+def _assert_partial_archive_member(
+    result: dict,
+    path: str,
+    *,
+    reason: LedgerReason = LedgerReason.OPAQUE_CONTENT,
+    parent_disposition: str = "partial",
 ) -> None:
     inventory = {row["path"]: row for row in result["artifact_inventory"]}
     assert inventory[path]["disposition"] == "partial"
-    assert inventory[path]["reason"] == "opaque_content"
+    assert inventory[path]["reason"] == reason
     assert inventory[path.rsplit("!/", 1)[0]]["disposition"] == parent_disposition
     assert result["analysis_completeness"]["is_complete"] is False
     assert result["risk_recommendation"] == "CAUTION"
@@ -3944,7 +3948,7 @@ def test_incidental_pdf_projection_does_not_create_format_findings(
     result = graph.invoke({"skill_path": str(tmp_path), "use_llm": False})
     assert not {"AE3", "P2", "P9"} & {finding.rule_id for finding in result["findings"]}
     if container:
-        _assert_opaque_archive_member(result, "docs.zip!/manual.pdf")
+        _assert_partial_archive_member(result, "docs.zip!/manual.pdf")
     else:
         assert result["analysis_completeness"]["is_complete"] is True
         assert result["risk_recommendation"] == "SAFE"
@@ -3964,7 +3968,7 @@ def test_readable_member_of_excluded_archive_does_not_create_sc9(tmp_path: Path)
         archive.writestr("manual.pdf", b"%PDF-1.4\nPlain reference.\n")
     result = graph.invoke({"skill_path": str(tmp_path), "use_llm": False})
     assert not any(finding.rule_id == "SC9" for finding in result["findings"])
-    _assert_opaque_archive_member(
+    _assert_partial_archive_member(
         result, "node_modules/pkg/docs.zip!/manual.pdf", parent_disposition="out_of_scope"
     )
 
@@ -4229,10 +4233,12 @@ def test_real_binary_structure_is_not_instruction_noise(
             and event.get("outcome") == LedgerOutcome.PARTIAL
             for event in result["inspection_ledger"]
         )
-    elif container:
-        _assert_opaque_archive_member(result, target)
     else:
         # Valid framing does not cover printable text past the projection limit.
+        if container:
+            _assert_partial_archive_member(
+                result, target, reason=LedgerReason.BINARY_TEXT_PROJECTION_LIMIT
+            )
         assert result["risk_recommendation"] == "CAUTION"
         assert result["analysis_completeness"]["is_complete"] is False
         assert any(
