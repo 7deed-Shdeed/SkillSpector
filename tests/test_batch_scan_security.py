@@ -52,6 +52,43 @@ def test_batch_startup_ignores_ambient_dotenv(module, from_parent, tmp_path):
     subprocess.run([sys.executable, "-c", probe, root, module], cwd=cwd, env=env, check=True)
 
 
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        ('{"is_mismatch": true, "confidence": 0.9}', [(True, 0.9)]),
+        ('```json\n{"is_mismatch": false, "confidence": 0.2}\n```', [(False, 0.2)]),
+        ("not JSON", None),
+        ("[]", None),
+        ('{"is_mismatch": true}', None),
+        ('{"is_mismatch": true, "confidence": 7}', None),
+    ],
+)
+async def test_compat_tp4_reads_raw_json(monkeypatch, response, expected) -> None:
+    prompts = []
+
+    async def ainvoke(prompt):
+        prompts.append(prompt)
+        return AIMessage(content=response)
+
+    monkeypatch.setattr(
+        llm_analyzer_base, "get_chat_model", lambda **kwargs: SimpleNamespace(ainvoke=ainvoke)
+    )
+    monkeypatch.setattr(llm_analyzer_base, "get_max_input_tokens", lambda model: 100_000)
+    monkeypatch.setattr(llm_analyzer_base, "STRUCTURED_RESPONSE_RETRY_DELAYS_SECONDS", (0, 0, 0))
+    batch = llm_analyzer_base.Batch(file_path="run.py", content="Compare these")
+
+    with runner.deepseek_compat():
+        outcome = await runner._TP4Analyzer(model="test").arun_batches_detailed([batch])
+
+    assert '"is_mismatch"' in str(prompts[0])
+    if expected is None:
+        assert outcome.successful == []
+        assert outcome.failures[0].reason.value == "llm_structured_response_invalid"
+    else:
+        [(_, assessments)] = outcome.successful
+        assert [(a.is_mismatch, a.confidence) for a in assessments] == expected
+
+
 @pytest.mark.parametrize("analyzer_kind", ["discovery", "meta"])
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize(

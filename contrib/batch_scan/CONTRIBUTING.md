@@ -25,7 +25,7 @@ python -m contrib.batch_scan.batch_scan ./tests/fixtures/ -f terminal --workers 
 ```
 contrib/batch_scan/
 ├── batch_scan.py          # CLI entry + bounded process supervision (start here)
-├── runner.py              # graph.invoke() wrapper + 7 patches + pool wiring (core)
+├── runner.py              # graph.invoke() wrapper + 8 patches + pool wiring (core)
 ├── gap_fill.py            # GapFillAnalyzer — LLM pass for 8 uncovered rules
 ├── api_pool.py            # ApiKeyPool — multi-key scheduler + 429 backoff
 ├── detection.py           # Unicode script-ratio language detection
@@ -130,7 +130,7 @@ Before modifying code, understand these three:
 
 2. **Instance-attribute injection (not class-attribute).** Patch 1 writes `self.response_schema = None` to instance `__dict__`, not class `__dict__`. Python MRO finds instance attributes first. This is what makes patches thread-safe. Mutating the class attribute causes cross-thread races (this killed V1).
 
-3. **Guard before apply.** `_verify_patch_targets()` checks all 7 patch assumptions before `_apply_patches()` runs. If upstream changes a signature or removes a dependency, the guard raises immediately — patches fail closed, never silently.
+3. **Guard before apply.** `_verify_patch_targets()` checks all 8 patch assumptions before `_apply_patches()` runs. If upstream changes a signature or removes a dependency, the guard raises immediately — patches fail closed, never silently.
 
 Full architecture: `docs/DESIGN.md`.
 All pitfalls: `docs/archive/PITFALLS.md`.
