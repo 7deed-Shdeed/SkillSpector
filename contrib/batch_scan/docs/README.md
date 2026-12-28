@@ -104,7 +104,8 @@ Results also expire after 7 days, because dependency advisories change.
 `--workers`, `--verbose`, `--require-llm` and the report options do not matter.
 
 Skills that failed, timed out, or hit a provider or time-limit problem are not
-reused. When a batch finishes with some of these, its progress is kept, so
+reused. That includes skills whose dependencies could not be checked because the
+online vulnerability lookup (OSV) was down. When a batch finishes with some of these, its progress is kept, so
 running the command again retries only them. Otherwise the saved progress is
 deleted once every report has been written. Use `--no-resume` to discard it and
 rescan everything.
