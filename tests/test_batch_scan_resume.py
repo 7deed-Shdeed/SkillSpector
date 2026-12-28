@@ -13,9 +13,12 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 from contrib.batch_scan import batch_scan, checkpoint
+from contrib.batch_scan.runner import run_one
+from skillspector.nodes.analyzers import osv_client
 
 pytestmark = pytest.mark.skipif(checkpoint.fcntl is None, reason="POSIX-only progress file")
 
@@ -272,6 +275,57 @@ def test_settings_track_provider_routes_but_not_key_values(monkeypatch):
     ],
 )
 def test_only_final_results_are_reusable(entry, error, expected):
+    assert checkpoint.is_reusable(entry, error) is expected
+
+
+def _refused(request):
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+def _timed_out(request):
+    raise httpx.ConnectTimeout("timed out", request=request)
+
+
+def _unavailable(request):
+    return httpx.Response(503)
+
+
+def _details_unavailable(request):
+    if request.method == "GET":
+        return httpx.Response(503)
+    return httpx.Response(200, json={"results": [{"vulns": [{"id": "GHSA-test"}]}]})
+
+
+def _healthy(request):
+    return httpx.Response(200, json={"results": [{}]})
+
+
+@pytest.mark.parametrize(
+    "respond,expected",
+    [
+        (_refused, False),
+        (_timed_out, False),
+        (_unavailable, False),
+        (_details_unavailable, False),
+        (_healthy, True),
+    ],
+)
+def test_vulnerability_lookup_outage_is_not_reusable(tmp_path, monkeypatch, respond, expected):
+    """Run the real scanner, so a change in how it reports an outage is noticed."""
+    _make_skills(tmp_path, "a")
+    (tmp_path / "a" / "requirements.txt").write_text("six==1.16.0\n")
+    client = httpx.Client
+    monkeypatch.setattr(
+        osv_client.httpx,
+        "Client",
+        lambda **options: client(transport=httpx.MockTransport(respond), **options),
+    )
+    monkeypatch.setattr(osv_client, "_cache", {})
+    monkeypatch.delenv("SKILLSPECTOR_OSV_DB_PATH", raising=False)
+
+    entry, error = run_one(tmp_path / "a", tmp_path, use_llm=False)
+
+    assert error is None
     assert checkpoint.is_reusable(entry, error) is expected
 
 
