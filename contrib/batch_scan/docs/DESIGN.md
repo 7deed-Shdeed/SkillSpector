@@ -65,7 +65,7 @@ Verbose logging is forwarded explicitly to spawned workers.
 
 ## DeepSeek compatibility patches
 
-Call ``setup_deepseek_compat()`` before any LLM activity to apply seven targeted
+Call ``setup_deepseek_compat()`` before any LLM activity to apply eight targeted
 monkey-patches.  The patches are applied explicitly (not at import time) via a
 context manager that restores originals on exit.  Nesting is tracked internally
 — only the outermost exit restores.
@@ -79,6 +79,7 @@ context manager that restores originals on exit.  Nesting is tracked internally
 | 5 | `LLMMetaAnalyzer.build_prompt` | Same | Same |
 | 6 | `ChatOpenAI.__init__` | `httpx.Timeout(connect=8s, read=30s)` | Prevent hung connections |
 | 7 | `asyncio.run` | Exception handler: drop `Event loop is closed` | Suppress cleanup noise |
+| 8 | `_TP4Analyzer.parse_response`, `build_prompt` | JSON instruction + Pydantic validate | TP4 overrides both, so Patches 2 and 4 miss it |
 
 ### Why instance attributes (Patch 1 is the key insight)
 

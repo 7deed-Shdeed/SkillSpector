@@ -22,7 +22,7 @@ batch entry suitable for downstream reporting.
 Compatibility patches (DeepSeek / non-OpenAI providers)
 -------------------------------------------------------
 Call :func:`setup_deepseek_compat` before any LLM activity to apply
-seven targeted monkey-patches that make the core analyzers work with
+eight targeted monkey-patches that make the core analyzers work with
 providers that lack structured-output (``response_format``) support.
 The patches must be applied exactly once, before the first
 ``graph.invoke`` call.  Importing this module does NOT apply them
@@ -49,6 +49,7 @@ from skillspector.llm_analyzer_base import (
     ledger_events_for_batches,
 )
 from skillspector.logging_config import get_logger
+from skillspector.nodes.analyzers.mcp_tool_poisoning import _TP4AnalysisResult, _TP4Analyzer
 from skillspector.nodes.meta_analyzer import LLMMetaAnalyzer, MetaAnalyzerResult
 
 from .annotation import annotate_findings
@@ -292,6 +293,39 @@ def _patched_asyncio_run(main, *, debug=None, loop_factory=None):
     return _original_asyncio_run(main, debug=debug, loop_factory=_make_quiet_loop)
 
 
+# -- Patch 8: let the TP4 mismatch check read raw JSON ----------------------
+# TP4 overrides both methods, so Patches 2 and 4 never reach it. Without this,
+# Patch 1 leaves it with text it refuses, and TP4 fails for every skill with code.
+_original_tp4_parse = _TP4Analyzer.parse_response
+_original_tp4_build_prompt = _TP4Analyzer.build_prompt
+
+_TP4_JSON_PROMPT = (
+    "\n\nRespond with ONLY a JSON object (no markdown):\n"
+    '{"is_mismatch": true|false, "confidence": 0.0-1.0, '
+    '"declared_purpose_summary": "...", "actual_behavior_summary": "...", '
+    '"mismatched_capabilities": ["..."], "explanation": "..."}'
+)
+
+
+def _patched_tp4_parse(self, response, batch):
+    """Parse raw LLM text into TP4's typed assessment."""
+    if isinstance(response, _TP4AnalysisResult):
+        return _original_tp4_parse(self, response, batch)
+    try:
+        data = json.loads(_strip_markdown_fences(str(response)))
+        result = _TP4AnalysisResult.model_validate(data)
+    except (json.JSONDecodeError, ValidationError) as exc:
+        raise _StructuredResponseValidationError from exc
+    if "confidence" not in data:
+        # The default of 0.0 would silently discard a reported mismatch.
+        raise _StructuredResponseValidationError
+    return [result]
+
+
+def _patched_tp4_build_prompt(self, batch, **kwargs):
+    return _original_tp4_build_prompt(self, batch, **kwargs) + _TP4_JSON_PROMPT
+
+
 def setup_deepseek_compat() -> None:
     """Apply DeepSeek compatibility patches permanently (convenience wrapper).
 
@@ -446,7 +480,19 @@ def _verify_patch_targets() -> None:
             "longer available.  Python version may have changed the API."
         )
 
-    logger.debug("All 7 patch targets verified — upstream API matches expectations")
+    # -- Patch 8: _TP4Analyzer.parse_response / build_prompt -----------------
+    _check_signature(
+        _TP4Analyzer.parse_response, ["self", "response"], "_TP4Analyzer.parse_response", 8
+    )
+    _check_signature(_TP4Analyzer.build_prompt, ["self", "batch"], "_TP4Analyzer.build_prompt", 8)
+    if not {"is_mismatch", "confidence"} <= set(getattr(_TP4AnalysisResult, "model_fields", ())):
+        raise RuntimeError(
+            "Patch 8 deep dependency lost: _TP4AnalysisResult no longer has "
+            "'is_mismatch' and 'confidence' fields.  Upstream may have changed "
+            "the Pydantic schema."
+        )
+
+    logger.debug("All 8 patch targets verified — upstream API matches expectations")
 
 
 def _check_signature(
@@ -484,7 +530,7 @@ def _check_signature(
 
 
 def _apply_patches() -> None:
-    """Apply all 7 compatibility patches (idempotent — safe to nest).
+    """Apply all 8 compatibility patches (idempotent — safe to nest).
 
     Uses a nesting counter instead of a boolean flag so that nested
     ``with deepseek_compat()`` blocks don't restore on the inner exit.
@@ -503,6 +549,9 @@ def _apply_patches() -> None:
     LLMMetaAnalyzer.parse_response = _patched_meta_parse
     LLMMetaAnalyzer.build_prompt = _patched_meta_build_prompt
 
+    _TP4Analyzer.parse_response = _patched_tp4_parse
+    _TP4Analyzer.build_prompt = _patched_tp4_build_prompt
+
     try:
         import httpx
         from langchain_openai import ChatOpenAI as _ChatOpenAI
@@ -514,7 +563,7 @@ def _apply_patches() -> None:
     _asyncio.run = _patched_asyncio_run
 
     _patches_depth = 1
-    logger.debug("DeepSeek compatibility patches applied (7 patches)")
+    logger.debug("DeepSeek compatibility patches applied (8 patches)")
 
 
 def _restore_patches() -> None:
@@ -536,6 +585,9 @@ def _restore_patches() -> None:
 
     LLMMetaAnalyzer.parse_response = _original_meta_parse
     LLMMetaAnalyzer.build_prompt = _original_meta_build_prompt
+
+    _TP4Analyzer.parse_response = _original_tp4_parse
+    _TP4Analyzer.build_prompt = _original_tp4_build_prompt
 
     if _original_chatopenai_init is not None:
         try:
@@ -567,12 +619,12 @@ def deepseek_compat():
     Usage::
 
         with deepseek_compat():
-            # All 7 patches active inside this block
+            # All 8 patches active inside this block
             batch_scan(tests/fixtures)
 
         # Outside the block: everything restored to original
 
-    Patches applied (same 7 as :func:`setup_deepseek_compat`):
+    Patches applied (same 8 as :func:`setup_deepseek_compat`):
     1. ``LLMAnalyzerBase.__init__`` — inject ``response_schema=None``
     2. ``LLMAnalyzerBase.parse_response`` — manual JSON parsing
     3. ``LLMMetaAnalyzer.parse_response`` — manual JSON + field sanitize
@@ -580,6 +632,7 @@ def deepseek_compat():
     5. ``LLMMetaAnalyzer.build_prompt`` — append JSON output instruction
     6. ``ChatOpenAI.__init__`` — enforce HTTP-level timeouts
     7. ``asyncio.run`` — suppress "Event loop is closed" noise
+    8. ``_TP4Analyzer`` — JSON output instruction and manual JSON parsing
     """
     _apply_patches()
     try:

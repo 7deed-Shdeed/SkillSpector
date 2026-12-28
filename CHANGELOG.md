@@ -1,5 +1,6 @@
 ### 2.12.0 (Unreleased)
 ### Features/Bug Fixes
+* fix(batch-scan): run the TP4 description-behavior check in LLM mode; compatibility mode rejected every response, so TP4 reported nothing and skills containing code stayed incomplete and were rescanned on resume
 * feat(batch-scan): save each result as its skill finishes and resume an interrupted batch on rerun, rescanning skills whose content or scan settings changed; add `--no-resume`, and stop queued skills on Ctrl-C
 * fix(opencode): do not save "always" approvals for report paths, scan targets, binary paths or remote URLs that contain a literal `*` or `?` (or, outside Windows, `\`), so the approval covers only the requested operation instead of a wildcard rule
 * fix(pi): publish `output` reports through the CLI's descriptor-relative writer, bound to the output directory validated before the scan, so a concurrent parent-directory swap cannot redirect the report outside the workspace
